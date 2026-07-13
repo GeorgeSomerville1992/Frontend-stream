@@ -1,10 +1,12 @@
 import { Router } from "express";
 import { z } from "zod";
-import { openai } from "../lib/openai.js";
+import { anthropic } from "../lib/anthropic.js";
 import { initSSE, sendSSE } from "../lib/sse.js";
 
+const MAX_TOKENS = 1024;
+
 const chatRequestSchema = z.object({
-  model: z.string().default("gpt-5.5"),
+  model: z.string().default("claude-sonnet-4-6"),
   messages: z
     .array(
       z.object({
@@ -24,29 +26,38 @@ chatRouter.post("/chat", async (req, res) => {
     return;
   }
   const { model, messages } = parsed.data;
+  // filter out by passed data
+  const system = messages
+    .filter((m) => m.role === "system")
+    .map((m) => m.content)
+    .join("\n\n");
+  const conversation = messages
+    .filter((m): m is typeof m & { role: "user" | "assistant" } => m.role !== "system")
+    .map(({ role, content }) => ({ role, content }));
 
   const controller = new AbortController();
-  req.on("close", () => controller.abort());
+  res.on("close", () => {
+    if (!res.writableEnded) controller.abort();
+  });
 
   initSSE(res);
 
   try {
-    const stream = await openai.responses.create(
+    const stream = anthropic.messages.stream(
       {
         model,
-        input: messages,
-        stream: true,
+        max_tokens: MAX_TOKENS,
+        system: system || undefined,
+        messages: conversation,
       },
       { signal: controller.signal }
     );
 
     for await (const event of stream) {
-      if (event.type === "response.output_text.delta") {
-        sendSSE(res, "delta", { text: event.delta });
-      } else if (event.type === "response.completed") {
+      if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+        sendSSE(res, "delta", { text: event.delta.text });
+      } else if (event.type === "message_stop") {
         sendSSE(res, "done", {});
-      } else if (event.type === "error") {
-        sendSSE(res, "error", { message: event.message });
       }
     }
   } catch (err) {
