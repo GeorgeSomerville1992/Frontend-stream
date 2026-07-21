@@ -2,6 +2,37 @@ import { Router } from "express";
 import { z } from "zod";
 import { anthropic } from "../lib/anthropic.js";
 import { initSSE, sendSSE } from "../lib/sse.js";
+import { betaZodTool } from '@anthropic-ai/sdk/helpers/beta/zod';
+import { betaTool } from '@anthropic-ai/sdk/helpers/beta/json-schema';
+
+const calculatorTool = betaTool({
+  name: 'calculator',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      operation: { type: 'string', enum: ['add', 'subtract', 'multiply', 'divide'] },
+      a: { type: 'number' },
+      b: { type: 'number' },
+    },
+    required: ['operation', 'a', 'b'],
+  },
+  description: 'Perform basic arithmetic operations',
+  run: (input) => {
+    const { operation, a, b } = input;
+    switch (operation) {
+      case 'add':
+        return String(a + b);
+      case 'subtract':
+        return String(a - b);
+      case 'multiply':
+        return String(a * b);
+      case 'divide':
+        return String(a / b);
+      default:
+        throw new Error(`Unknown operation: ${operation}`);
+    }
+  },
+});
 
 const MAX_TOKENS = 1024;
 
@@ -15,6 +46,21 @@ const chatRequestSchema = z.object({
       })
     )
     .min(1),
+});
+
+const weatherTool = betaZodTool({
+  name: 'get_weather',
+  inputSchema: z.object({
+    location: z.string().describe('The city and state, e.g. San Francisco, CA'),
+    unit: z.enum(['celsius', 'fahrenheit']).default('fahrenheit'),
+  }),
+  description: 'Get the current weather in a given location',
+  run: async (input: {
+    location: unknown,
+    unit: unknown
+  }) => {
+    return `The weather in ${input.location} is ${input.unit === 'celsius' ? '22°C' : '72°F'}`;
+  },
 });
 
 export const chatRouter = Router();
@@ -40,26 +86,33 @@ chatRouter.post("/chat", async (req, res) => {
     if (!res.writableEnded) controller.abort();
   });
 
+
+
   initSSE(res);
 
   try {
-    const stream = anthropic.messages.stream(
+    const runner = anthropic.beta.messages.toolRunner(
       {
         model,
         max_tokens: MAX_TOKENS,
         system: system || undefined,
         messages: conversation,
+        tools: [weatherTool, calculatorTool],
+        max_iterations: 5,
+        stream: true,
       },
       { signal: controller.signal }
     );
 
-    for await (const event of stream) {
-      if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
-        sendSSE(res, "delta", { text: event.delta.text });
-      } else if (event.type === "message_stop") {
-        sendSSE(res, "done", {});
+    for await (const messageStream of runner) {
+      for await (const event of messageStream) {
+        if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+          sendSSE(res, "delta", { text: event.delta.text });
+        }
       }
     }
+    sendSSE(res, "done", {});
+
   } catch (err) {
     if (!res.writableEnded) {
       const message = err instanceof Error ? err.message : "Unknown error";
