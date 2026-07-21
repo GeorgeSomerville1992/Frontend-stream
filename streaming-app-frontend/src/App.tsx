@@ -29,7 +29,7 @@ function App() {
         )}
         {error && <p className="mt-4 text-sm text-red-500">{error}</p>}
       </main>
-      <div className="sticky bottom-0 bg-white py-4 dark:bg-neutral-950">
+      <div className="sticky bottom-0 py-4">
         <ChatInput onSubmit={sendMessage} isStreaming={isStreaming} onStop={stop} />
       </div>
     </div>

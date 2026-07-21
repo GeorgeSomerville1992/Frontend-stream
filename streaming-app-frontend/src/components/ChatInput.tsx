@@ -35,7 +35,7 @@ export function ChatInput({ onSubmit, isStreaming, onStop }: ChatInputProps) {
   };
 
   return (
-    <div className="flex w-full items-end gap-2 rounded-2xl border border-neutral-300 bg-white p-3 shadow-sm dark:border-neutral-700 dark:bg-neutral-900">
+    <div className="flex w-full items-center gap-2 rounded-2xl border border-neutral-300 bg-white p-3 shadow-sm dark:border-neutral-700 dark:bg-neutral-900">
       <textarea
         ref={textareaRef}
         value={value}
