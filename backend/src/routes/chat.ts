@@ -4,6 +4,34 @@ import { anthropic } from "../lib/anthropic.js";
 import { initSSE, sendSSE } from "../lib/sse.js";
 import { betaZodTool } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { betaTool } from '@anthropic-ai/sdk/helpers/beta/json-schema';
+import pgvector from 'pgvector/pg';
+import { pool } from "../lib/db.js";
+import { voyage, EMBEDDING_MODEL } from "../lib/voyage.js";
+
+export const searchLogsTool = betaZodTool({
+  name: 'search_logs',
+  description: 'Search log history using a natural language query.',
+  inputSchema: z.object({
+    query: z.string().describe('What to search for, e.g. "errors in the last hour"'),
+  }),
+  run: async (input) => {
+    const response = await voyage.embed({
+      input: input.query,
+      model: EMBEDDING_MODEL,
+      inputType: "query",
+    });
+    const queryEmbedding = response.data?.[0]?.embedding;
+    if (!queryEmbedding) {
+      throw new Error("Voyage embed request returned no embedding");
+    }
+
+    const { rows } = await pool.query<{ content: string }>(
+      "SELECT content FROM log_chunks ORDER BY embedding <=> $1 LIMIT 5",
+      [pgvector.toSql(queryEmbedding)]
+    );
+    return rows.map((row) => row.content).join('\n---\n');
+  },
+});
 
 const calculatorTool = betaTool({
   name: 'calculator',
@@ -97,7 +125,7 @@ chatRouter.post("/chat", async (req, res) => {
         max_tokens: MAX_TOKENS,
         system: system || undefined,
         messages: conversation,
-        tools: [weatherTool, calculatorTool],
+        tools: [weatherTool, calculatorTool, searchLogsTool],
         max_iterations: 5,
         stream: true,
       },
